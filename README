@@ -76,5 +76,5 @@ Testing
 // start consumer
 # ipm_test 1 & 
 // monitor page faults
-# watch -n5 ./monitor.sh
+# ./monitor.sh
 
