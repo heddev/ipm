@@ -1,0 +1,80 @@
+The problem
+-----------
+
+Creating and releasing random memory regions cause excessive page faults , 
+which severly impact system performance under heavy loads. When multiple processes 
+are fighting for memory regions, the chances of acquiring the same address 
+become quite low, hence a new address is assigned and page faults are triggered 
+to populate the page tables.
+
+The solution
+-----------
+
+Reuse the same set of memory regions. With this approach, the shared memory 
+segments will be page faulted only once during initial use. Segments will be 
+mmap-ed at the same address from both producer and consumer(s) to avoid page faults.
+Currently the logic supports single producer and consumer.  
+
+Logic
+-----------
+One master segment (MS) of size 4MB is enough to hold the master segment and slots 
+for 16384 control segments. The master segment keeps track of all control segments (CS)
+Each control segment keeps track of data segments (DS)
+
+                     [ MS ]
+                  /    |    \
+                 /     |     \
+              [CS0] [CS1] ... [CSN]
+	     /  |  \
+	    /   |   \
+	[DS0] [DS1] ... [DSN]
+
+Control segments	
+----------------
+
+Each control segment holds structures of type ipm_segment which are linked 
+to ipm->writable upon segment creation. Not using ipm->available 
+since available can be cleaned out and writable is populated only on demand.  
+
+Data segments
+-------------
+
+Each data segment holds structures of type ipm_segment which is linked to 
+one available/readable/writable list in MS
+
+Syncronization
+-------------
+
+Both writable and readable list are protected by process shared mutex.
+All operations on them must be executed with lock held.  
+
+Producer
+--------
+
+A producer will take the most recently used entry (head/first/newest) from 
+ipm->writable of MS, unlink it, and after processing it will link it 
+to the tail of ipm->readable. Producer will pick the MRU segment instead of 
+LRU segment to improve CPU cache hits. 
+
+Consumer 
+---------
+
+A consumer will take the least recently used entry (head/last/oldest) from 
+ipm->readable of MS, unlink it, and after processing it will link 
+it to ipm->free
+
+Limits 
+------
+Maximum CS which can be indexed by MS is 16384.
+Each CS can index up to 65536 DS. If DS size is 256K the logic can handle up to 
+16384 * 65536 * 256 * 1024 = 281,466,386,776,064B (256TB) of memory. 
+
+Testing
+----
+// start producer
+# ipm_test & 
+// start consumer
+# ipm_test 1 & 
+// monitor page faults
+# watch -n5 ./monitor.sh
+
